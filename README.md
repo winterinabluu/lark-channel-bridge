@@ -270,6 +270,12 @@ To let other people or groups in, add them to one of three lists:
 - Strangers get pure silence — no reply at all. The one exception: if someone `@`-mentions the bot in a group that hasn't been opened up, the bot posts a friendly one-liner telling them an admin can run `/invite group` to enable it.
 - Cloud-doc comments are document-scoped: anyone who can comment in a supported document and mention the bot can trigger a reply.
 
+### Meeting permissions
+
+In-meeting questions use the same access list as DMs: the app owner, admins, and users allowed to DM the bot may ask questions by mentioning the bot. Team mode keeps its existing semantics. Runs are rejected when the sender is unidentified or unauthorized. Agent runs for in-meeting questions, `/meeting ask`, and meeting summaries always use read-only access, even when the profile allows writes by default.
+
+Only the app owner and admins can stop a run with an in-meeting `@bot stop`. The `/meeting` host command also remains restricted to the owner and admins.
+
 ### Advanced: editing the config file directly
 
 If you'd rather not do it inside Feishu, `/invite` and `/config` write the matching profile's `access` field in `~/.lark-channel/config.json`. Empty lists mean nobody from that list, not open access. This is a profile-field snippet; do not replace the whole `config.json` with it:

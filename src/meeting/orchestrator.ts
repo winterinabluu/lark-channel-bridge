@@ -3,6 +3,7 @@ import type { AgentEvent } from '../agent/types';
 import { claudeCapability, codexCapability } from '../agent/capability';
 import type { Controls } from '../commands';
 import { log } from '../core/logger';
+import { canRunAdminCommand, canUseDm, type AccessDecision } from '../policy/access';
 import type { RunExecutor } from '../runtime/run-executor';
 import type { ActiveRuns } from '../bot/active-runs';
 import type { SessionCatalog } from '../session/catalog';
@@ -99,11 +100,30 @@ export function attachMeetingAgent(deps: MeetingAgentDeps): void {
     const question = matchTrigger(chat.content, prefixes);
     if (question === undefined) return; // not addressed to us
     if (!question) return; // addressed but empty
+    const senderId = chat.from.id?.trim();
+    const access = senderId ? canUseDm(controls.profileConfig, controls, senderId) : undefined;
+    if (!senderId || !access?.ok) {
+      log.warn('meeting', 'trigger-denied', {
+        meetingId: session.meetingId,
+        reason: access?.reason ?? 'missing-sender',
+      });
+      void session
+        .sendMessage('你没有权限驱动这个会议智能体。')
+        .catch((err) => log.warn('meeting', 'denial-reply-failed', { err: String(err) }));
+      return;
+    }
     const usedPrefix = prefixes.find((p) =>
       chat.content.trim().toLowerCase().startsWith(p.toLowerCase()),
     );
 
     if (STOP_WORDS.has(question.toLowerCase())) {
+      if (!canRunAdminCommand(controls.profileConfig, controls, senderId).ok) {
+        log.warn('meeting', 'stop-denied', { meetingId: session.meetingId });
+        void session
+          .sendMessage('只有应用 owner 或管理员可以停止会议任务。')
+          .catch((err) => log.warn('meeting', 'denial-reply-failed', { err: String(err) }));
+        return;
+      }
       const stopped = deps.activeRuns.interrupt(meetingScopeId(session.meetingId));
       void session
         .sendMessage(stopped ? '已中断当前任务。' : '当前没有正在执行的任务。')
@@ -114,6 +134,8 @@ export function attachMeetingAgent(deps: MeetingAgentDeps): void {
     // Asked from inside the meeting → answer where the conversation is.
     void answerInMeeting(deps, question, {
       deliver: 'broadcast',
+      actorId: senderId,
+      access,
       ...(usedPrefix ? { usedPrefix } : {}),
       ...(chat.from.name ? { askedBy: chat.from.name } : {}),
     }).catch((err) =>
@@ -134,6 +156,8 @@ export interface AnswerOptions {
    *    the meeting where everybody would see it.
    */
   deliver: 'broadcast' | 'caller';
+  actorId?: string;
+  access?: AccessDecision;
   /** Prefix the asker actually typed, so hints quote their wording back. */
   usedPrefix?: string;
 }
@@ -157,7 +181,7 @@ export async function answerInMeeting(
     ...(opts.askedBy ? { askedBy: opts.askedBy } : {}),
   });
 
-  const answer = await runMeetingAgent(deps, prompt, opts.usedPrefix);
+  const answer = await runMeetingAgent(deps, prompt, opts);
   if (!answer) return '';
   // The caller relays it themselves; never echo into the meeting.
   if (opts.deliver === 'caller') return answer;
@@ -291,7 +315,7 @@ export function resolveSummaryTarget(
 async function runMeetingAgent(
   deps: MeetingAgentDeps,
   prompt: string,
-  usedPrefix?: string,
+  options: Pick<AnswerOptions, 'usedPrefix' | 'actorId' | 'access'> = {},
 ): Promise<string> {
   const { session, controls } = deps;
   const scopeId = meetingScopeId(session.meetingId);
@@ -299,18 +323,17 @@ async function runMeetingAgent(
     controls.profileConfig.agentKind === 'codex'
       ? codexCapability(controls.profileConfig)
       : claudeCapability(controls.profileConfig);
+  capability.permissions.maxAccess = 'read-only';
   const result = await startRunFlow({
     scopeId,
     scope: {
       source: 'meeting',
-      actorId: controls.botOwnerId ?? 'meeting',
+      actorId: options.actorId ?? controls.botOwnerId ?? 'meeting',
       ...(session.originChatId ? { chatId: session.originChatId } : {}),
     },
     prompt,
     attachments: [],
-    // Meeting content is already gated by "the bot was invited into the
-    // meeting"; the per-chat allowlist doesn't apply here.
-    access: { ok: true, reason: 'allowed-chat' },
+    access: options.access ?? { ok: true, reason: 'allowed-chat' },
     capability,
     profileConfig: controls.profileConfig,
     sessions: deps.sessions,
@@ -337,10 +360,10 @@ async function runMeetingAgent(
       // Quote back whatever the asker typed: answering someone who used the
       // bot-name prefix with the configured one reads like a different bot.
       const prefix =
-        usedPrefix ??
+        options.usedPrefix ??
         triggerPrefixes(controls.profileConfig.meeting.trigger, deps.channel.botIdentity?.name)[0] ??
         controls.profileConfig.meeting.trigger;
-      return `上一个任务还在执行。发「${prefix} stop」可以中断它，然后再问我。`;
+      return `上一个任务还在执行。请让应用 owner 或管理员发「${prefix} stop」中断它，然后再问我。`;
     }
     return result.rejectReason.userVisible;
   }
