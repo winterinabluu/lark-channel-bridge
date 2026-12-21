@@ -1,5 +1,5 @@
 import type { AgentCapability } from '../agent/capability';
-import { resolveModelArg } from '../agent/models';
+import { resolveModelRoute } from '../agent/model-routing';
 import type { AgentEvent } from '../agent/types';
 import type { ProfileConfig } from '../config/profile-schema';
 import type { AccessDecision } from '../policy/access';
@@ -137,6 +137,7 @@ export async function startRunFlow(input: StartRunFlowInput): Promise<StartRunFl
     }
   }
 
+  const modelRoute = resolveModelRoute(input.profileConfig, input.scope.chatId);
   let execution: RunExecution;
   try {
     execution = await input.executor.submit({
@@ -144,16 +145,14 @@ export async function startRunFlow(input: StartRunFlowInput): Promise<StartRunFl
       policy,
       sessionId,
       threadId,
-      model: resolveModelArg(
-        input.profileConfig.agentKind,
-        input.profileConfig.preferences.model,
-      ),
+      model: modelRoute.model,
+      reasoningEffort: modelRoute.reasoningEffort,
+      contextWindow: modelRoute.contextWindow,
+      executionPolicy: modelRoute.executionPolicy,
+      staticDebugRoots: modelRoute.staticDebugRoots,
       images:
         input.capability.agentId === 'codex'
-          ? policy.attachments
-              .filter((attachment) => attachment.kind === 'image' && attachment.decision === 'accepted')
-              .map((attachment) => attachment.path)
-              .filter((path): path is string => Boolean(path))
+          ? [...new Set(policy.attachments.filter(a=>a.kind==='image'&&a.decision==='accepted').map(a=>a.path).filter((path):path is string=>Boolean(path)))]
           : undefined,
       stopGraceMs: input.stopGraceMs,
       observability: input.observability,

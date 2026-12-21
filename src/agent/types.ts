@@ -1,3 +1,4 @@
+import type { ChatModelOptions } from '../config/schema';
 import type { AgentAvailability } from './preflight';
 import type { ClaudePermissionMode, CodexSandboxMode } from '../config/permissions';
 
@@ -28,7 +29,7 @@ export type AgentEvent =
 
 export const CLAUDE_DEFAULT_PERMISSION_MODE: ClaudePermissionMode = 'bypassPermissions';
 
-export interface AgentRunOptions {
+export interface AgentRunOptions extends ChatModelOptions {
   runId: string;
   prompt: string;
   cwd?: string;

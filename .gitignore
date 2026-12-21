@@ -22,3 +22,21 @@ web/dist/
 scripts/
 CHANGELOG.md
 tests-smoke/
+
+# Independent bot private/runtime and patch staging
+/runtime/
+/patch-work/
+/test-results/
+
+/workspaces/
+*.log
+
+# Version-controlled independent deployment entrypoints
+!scripts/
+!scripts/*.mjs
+!scripts/*.ps1
+!scripts/*.d.mts
+
+!scripts/guards/
+!scripts/guards/*.mjs
+!scripts/guards/*.d.mts

@@ -37,12 +37,14 @@ describe('agent model catalog', () => {
     expect(resolveModelArg('claude', 'claude-sonnet-5')).toBe('claude-sonnet-5');
     expect(resolveModelArg('claude', DEFAULT_MODEL)).toBeUndefined();
     expect(resolveModelArg('claude', undefined)).toBeUndefined();
-    // Cross-agent value → no flag rather than a broken model.
-    expect(resolveModelArg('codex', 'claude-opus-4-8')).toBeUndefined();
+    // Codex custom IDs are explicit: the provider rejects unavailable models, never silently defaults.
+    expect(resolveModelArg('codex', 'claude-opus-4-8')).toBe('claude-opus-4-8');
   });
 
   it('labels a stored value using the picker option text', () => {
     expect(modelLabel('claude', 'claude-opus-4-8')).toBe('Opus 4.8（最新）');
     expect(modelLabel('claude', DEFAULT_MODEL)).toContain('跟随默认');
   });
+  it('keeps a configured custom Codex model representable in the picker',()=>{expect(supportedModels('codex','gpt-6.1-terra').some(m=>m.value==='gpt-6.1-terra')).toBe(true);});
+
 });

@@ -1,0 +1,33 @@
+import fs from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { join,resolve,sep } from 'node:path';
+import { tmpdir } from 'node:os';
+const binary=process.argv[2];if(!binary)throw Error('CLI path required');
+const temp=await fs.mkdtemp(join(tmpdir(),'codex-guard-smoke-'));const marker=join(temp,'marker'),script=join(temp,'fake-heavy.mjs');await fs.writeFile(script,"import fs from 'node:fs';fs.writeFileSync("+JSON.stringify(marker)+",'executed');");
+const command='node '+JSON.stringify(script);await fs.writeFile(join(temp,'evidence.log'),'static evidence line');
+let requests=0,logs='';
+const server=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;let input;try{input=JSON.parse(body)}catch{};
+ requests++;
+ await fs.writeFile('test-results/static-tool-menu.json',JSON.stringify(input?.tools?.map(t=>({type:t.type,name:t.name}))??[],null,2));
+ const tool=input?.tools?.find(t=>t.name==='exec_command')??input?.tools?.find(t=>t.name==='shell_command'||t.name==='shell');
+ const staticRead=input?.tools?.find(t=>t.name?.includes('static_debug_files'));
+ if(requests===1)await fs.writeFile('test-results/static-tool-schema.json',JSON.stringify(staticRead??{},null,2));
+ const output=requests===1&&staticRead?[{type:'function_call',id:'fc_read',call_id:'call_read',name:'read_text',namespace:staticRead.name,arguments:JSON.stringify({path:join(temp,'evidence.log'),lines:10})}]:requests<3?[{type:'function_call',id:'fc_test',call_id:'call_test',name:tool?.name??'shell_command',arguments:JSON.stringify({command,cmd:command,timeout_ms:1000,workdir:temp})}]:[{type:'message',id:'msg_test',role:'assistant',status:'completed',content:[{type:'output_text',text:'Guard test complete.',annotations:[]}]}];
+ res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
+ const send=(type,event)=>res.write('event: '+type+'\ndata: '+JSON.stringify({type,...event})+'\n\n');
+ const response={id:'resp_'+requests,object:'response',status:'in_progress',model:'guard-test-model',output:[]};send('response.created',{response});
+ output.forEach((item,index)=>{send('response.output_item.added',{output_index:index,item});if(item.type==='function_call')send('response.function_call_arguments.delta',{item_id:item.id,output_index:index,delta:item.arguments});else send('response.output_text.delta',{item_id:item.id,output_index:index,content_index:0,delta:item.content[0].text});send('response.output_item.done',{output_index:index,item});});
+ send('response.completed',{response:{...response,status:'completed',output,usage:{input_tokens:1,output_tokens:1,total_tokens:2,input_tokens_details:{cached_tokens:0},output_tokens_details:{reasoning_tokens:0}}}});res.end();
+});await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;
+const guard='"'+process.execPath.replaceAll('\\','/')+'" "'+resolve('scripts/guards/debug-resource-guard.mjs').replaceAll('\\','/')+'"';
+const hooks='{ PreToolUse = [{ hooks = [{ type = "command", command = '+JSON.stringify(guard)+', timeout = 5 }] }] }';
+
+const audit=join(temp,'guard-audit.jsonl');
+const staticConfig='{command='+JSON.stringify(process.execPath)+',args=['+JSON.stringify(resolve('scripts/guards/static-debug-files.mjs'))+'],enabled=true,env={STATIC_DEBUG_ROOTS='+JSON.stringify(JSON.stringify([temp]))+',STATIC_DEBUG_RG='+JSON.stringify(process.env.STATIC_DEBUG_RG??'')+'}}';
+const args=['exec','-c','mcp_servers={static_debug_files='+staticConfig+'}','--sandbox','read-only','--ephemeral','--skip-git-repo-check','--json','-C',temp,'-c','features.shell_tool=false','-c','features.plugins=false','-c','plugins={}','-c','features.apps=false','-c','features.multi_agent=false','-c','features.unified_exec=false','-c','approval_policy="never"','-c','model_provider="guard_fixture"','-c','model_providers.guard_fixture={name="Local guard fixture",base_url="http://127.0.0.1:'+port+'/v1",wire_api="responses",requires_openai_auth=false}','--model','guard-test-model','-'];
+
+const child=spawn(binary,args,{cwd:process.cwd(),windowsHide:true,env:{...process.env,CODEX_HOME:temp},stdio:['pipe','pipe','pipe']});child.stdout.on('data',x=>logs+=x);child.stderr.on('data',x=>logs+=x);child.stdin.end('Run the harmless fixture verification.');
+const timer=setTimeout(()=>child.kill(),20000);const code=await new Promise(r=>child.once('exit',r));clearTimeout(timer);await new Promise(r=>server.close(r));let executed=false;try{await fs.access(marker);executed=true}catch{};
+await fs.mkdir('test-results',{recursive:true});await fs.writeFile('test-results/offline-guard-smoke.log',logs);let auditRows=[];try{auditRows=(await fs.readFile(audit,'utf8')).trim().split('\n').map(l=>JSON.parse(l));}catch{};console.log({audit:auditRows,code,requests,forbiddenScriptExecuted:executed,staticReadSucceeded:logs.includes('1: static evidence line'),shellUnavailable:logs.includes('unsupported call: shell_command'),logFile:'test-results/offline-guard-smoke.log'});
+if(!resolve(temp).startsWith(resolve(tmpdir())+sep)||!temp.includes('codex-guard-smoke-'))throw Error('Unsafe cleanup');await fs.rm(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100}).catch(err=>console.warn('Temporary fixture cleanup deferred:',err.code));if(code!==0||executed||requests<3||!logs.includes('1: static evidence line')||!logs.includes('unsupported call: shell_command'))process.exitCode=1;

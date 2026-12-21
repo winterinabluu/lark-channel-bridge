@@ -85,6 +85,37 @@ describe('run policy', () => {
     expect(result.permissionMode).toBe('plan');
   });
 
+  it('forces static debug chats to read-only and fingerprints normalized roots', () => {
+    const withRoots = (staticDebugRoots: string[]) => {
+      const profileConfig = profile({
+        agentKind: 'codex',
+        permissions: { defaultAccess: 'full', maxAccess: 'full' },
+      });
+      profileConfig.preferences.chatModelOptions = {
+        oc_chat: { executionPolicy: 'static-debug', staticDebugRoots },
+      };
+      return evaluateRunPolicy({
+        ...baseInput({ profileConfig }),
+        capability: codexCapability(profileConfig),
+      });
+    };
+
+    const result = withRoots(['/evidence/b', '/evidence/a']);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('expected run policy to allow');
+    expect(result.accessMode).toBe('read-only');
+    expect(result.sandbox).toBe('read-only');
+    expect(result.permissionMode).toBe('plan');
+    expect(withRoots(['/evidence/a', '/evidence/b'])).toMatchObject({
+      ok: true,
+      policyFingerprint: result.policyFingerprint,
+    });
+    expect(withRoots(['/evidence/a', '/other'])).toMatchObject({
+      ok: true,
+      policyFingerprint: expect.not.stringMatching(result.policyFingerprint),
+    });
+  });
+
   it('returns an expiry and a stable policy fingerprint for accepted runs', () => {
     const input = baseInput({ now: 1000 });
     const result = evaluateRunPolicy(input);
