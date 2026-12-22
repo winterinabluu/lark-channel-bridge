@@ -10,12 +10,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zarazhangrui/feishu-claude-code-bridge.git"
+    "url": "git+https://github.com/winterinabluu/lark-channel-bridge.git"
   },
   "bugs": {
-    "url": "https://github.com/zarazhangrui/feishu-claude-code-bridge/issues"
+    "url": "https://github.com/winterinabluu/lark-channel-bridge/issues"
   },
-  "homepage": "https://github.com/zarazhangrui/feishu-claude-code-bridge#readme",
+  "homepage": "https://github.com/winterinabluu/lark-channel-bridge#readme",
   "bin": {
     "lark-channel-bridge": "./bin/lark-channel-bridge.mjs"
   },
@@ -28,6 +28,7 @@
   "files": [
     "dist",
     "bin",
+    "scripts",
     "README.md",
     "README.zh.md",
     "LICENSE"
@@ -45,7 +46,10 @@
     "ci:local": "git diff --check && pnpm test && pnpm typecheck && pnpm build",
     "ci:platform": "pnpm test && pnpm typecheck && pnpm build",
     "prepare": "npm run build",
-    "prepublishOnly": "pnpm typecheck && pnpm build"
+    "prepublishOnly": "pnpm typecheck && pnpm build",
+    "bot:configure": "powershell -NoProfile -File scripts/configure-codex-bot.ps1",
+    "bot:start": "powershell -NoProfile -File scripts/start-codex-bot.ps1",
+    "bot:stop": "powershell -NoProfile -File scripts/stop-codex-bot.ps1"
   },
   "dependencies": {
     "@clack/prompts": "^1.4.0",
