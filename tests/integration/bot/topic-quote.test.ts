@@ -328,7 +328,7 @@ describe('topic message quote handling', () => {
     await h.channel.handlers.message?.(
       message({ messageId: 'om_real', rootId: 'om_real', parentId: 'om_real', content: '@Bridge 问题' }),
     );
-    await waitFor(() => h.channel.streams.length === 1);
+    await waitFor(() => h.agent.runOptions.length === 1 && (h.channel.streams.length > 0 || h.channel.sent.length > 0));
     // give any (erroneous) recall a chance to fire before asserting it didn't
     await new Promise((resolve) => setTimeout(resolve, 60));
 
