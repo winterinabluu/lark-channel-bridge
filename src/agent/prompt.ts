@@ -61,6 +61,7 @@ export interface BridgePromptComment {
 }
 
 export interface BridgePromptAttachment {
+  originalName?: string;
   path: string;
   kind: string;
   hash?: string;

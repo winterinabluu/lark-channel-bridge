@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 const roots:string[]=[];afterEach(async()=>{for(const root of roots.splice(0)){if(!resolve(root).startsWith(resolve(tmpdir())+sep)||!root.includes('static-evidence-test-'))throw Error('Unsafe cleanup');await rm(root,{recursive:true,force:true});}});
@@ -18,6 +18,16 @@ describe('bounded static evidence MCP',()=>{
    expect((await call('read_text',{path:resolve('package.json')})).isError).toBe(true);
    expect((await call('execute',{path:join(root,'client.log')})).isError).toBe(true);
    expect((await call('read_text',{path:join(root,'client.log'),lines:999999})).isError).toBe(true);
+  }finally{child.stdin.end();child.kill();}
+ },10000);
+ it('accepts a linked evidence root alias without treating it as an escape',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'static-evidence-test-'));roots.push(root);await writeFile(join(root,'client.log'),'alpha\nbeta');
+  const aliasRoot=await mkdtemp(join(tmpdir(),'static-evidence-test-'));roots.push(aliasRoot);const alias=join(aliasRoot,'linked');await symlink(root,alias,process.platform==='win32'?'junction':'dir');
+  const child=spawn(process.execPath,[resolve('scripts/guards/static-debug-files.mjs')],{windowsHide:true,env:{...process.env,STATIC_DEBUG_ROOTS:JSON.stringify([alias])},stdio:['pipe','pipe','pipe']});
+  const response=new Promise<any>(done=>{createInterface({input:child.stdout}).on('line',line=>{const parsed=JSON.parse(line);if(parsed.id===1)done(parsed.result);});});
+  try {
+   child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'read_text',arguments:{path:join(root,'client.log'),start_line:2,lines:1}}})+'\n');
+   const result=await response;expect(result.content[0].text).toBe('2: beta');
   }finally{child.stdin.end();child.kill();}
  },10000);
  it('declares read-only annotations for approval-free evidence reads in a read-only sandbox',async()=>{

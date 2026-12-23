@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { resolve,relative,isAbsolute,sep,extname } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-const roots=JSON.parse(process.env.STATIC_DEBUG_ROOTS??'[]').map(p=>resolve(p));
+const roots=await Promise.all(JSON.parse(process.env.STATIC_DEBUG_ROOTS??'[]').map(async p=>{const full=resolve(p);try{return await fs.realpath(full)}catch{return full}}));
 const run=promisify(execFile);
 const readOnlyAnnotations={readOnlyHint:true,destructiveHint:false,openWorldHint:false};
 const tools=[

@@ -13,6 +13,7 @@ const alive = pid => {
 };
 export async function pruneRuntime(home) {
   home = resolve(home);
+  home = await fs.realpath(home).catch(() => home);
   const registry = join(home, 'registry', 'processes.json');
   try {
     await fs.access(registry);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, stat, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, stat, rm, symlink } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pruneRuntime } from '../../../scripts/prune-runtime.mjs';
@@ -14,5 +14,7 @@ describe('private runtime cleanup',()=>{
   await pruneRuntime(root);
   expect(JSON.parse(await readFile(registry,'utf8')).entries.map((e:{id:string})=>e.id)).toEqual(['live']);
   await expect(stat(join(locks,'dead.lock.lock'))).rejects.toThrow();await expect(stat(join(locks,'alive.lock.lock'))).resolves.toBeDefined();await expect(stat(join(locks,'fresh.lock.lock'))).resolves.toBeDefined();
+  const aliasRoot=await mkdtemp(join(tmpdir(),'lark-prune-review-'));roots.push(aliasRoot);const alias=join(aliasRoot,'linked');await symlink(root,alias,process.platform==='win32'?'junction':'dir');
+  await expect(pruneRuntime(alias)).resolves.toBeUndefined();
  });
 });
