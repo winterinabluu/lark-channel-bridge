@@ -1,12 +1,12 @@
 # 独立 Codex 飞书机器人：本地改进版
 
-## 状态与更新核对（2026-11-04）
+## 状态与更新核对（2026-12-23）
 
-代码目录：<absolute-path>；分支：codex-independent。尚未提交、推送、注册开机自启；新应用凭据已保存在私有 runtime，飞书长连接已建立。尚未由真实用户消息验收模型输出。
+代码目录：已脱敏；分支：codex-independent。静态安全与打包提交已推送；未发布 npm，未注册新的开机自启。历史连接与离线验收记录见下文，真实用户消息与模型输出仍以最新人工验收为准。
 
 旧安装是 lark-channel-bridge 0.7.0。npm 稳定版为 0.7.1，发布于 2026-09-01，依据 npm view lark-channel-bridge version dist-tags time repository --json。新版本使用上游 0.7.1 / commit 589868119ce9a0a860aaf4936b5f9bac14e72681。
 
-SDK 的 npm 最新是 0.7.1，但本版沿用上游 lockfile 的 @larksuite/channel 0.6.0；CardKit 检查补丁在 patches/ 中随安装重放。没有升级旧机器人的全局包。
+SDK 沿用上游 lockfile 的 @larksuite/channel 0.6.0；CardKit 业务错误现在由包内 rawClient 响应守卫处理，不再依赖 patches/ 或安装时重放。没有发布或升级全局 npm 包。
 
 ## 已实现
 
