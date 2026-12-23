@@ -3,6 +3,12 @@ import type { ProfileConfig, SandboxMode } from '../config/profile-schema';
 import { canonicalizeJcs } from '../session/jcs';
 
 export interface FingerprintInputV2 {
+  modelSelection?: string;
+  executionPolicy?: string;
+  staticDebugRoots?: readonly string[];
+  modelReasoningEffort?: string;
+  modelContextWindow?: number;
+  modelProvider?: string;
   cwdRealpath: string;
   sandbox: SandboxMode;
   accessPolicyDigest: string;
@@ -34,6 +40,14 @@ export interface AttachmentPolicyShapeInput {
 export function policyFingerprint(input: FingerprintInputV2): string {
   return digestCanonical({
     version: 2,
+    ...(input.executionPolicy !== undefined ? { executionPolicy: input.executionPolicy } : {}),
+    ...(input.staticDebugRoots !== undefined
+      ? { staticDebugRoots: [...input.staticDebugRoots].sort() }
+      : {}),
+    ...(input.modelReasoningEffort !== undefined ? { modelReasoningEffort: input.modelReasoningEffort } : {}),
+    ...(input.modelContextWindow !== undefined ? { modelContextWindow: input.modelContextWindow } : {}),
+    ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
+    ...(input.modelProvider !== undefined ? { modelProvider: input.modelProvider } : {}),
     cwdRealpath: input.cwdRealpath,
     sandbox: input.sandbox,
     accessPolicyDigest: input.accessPolicyDigest,

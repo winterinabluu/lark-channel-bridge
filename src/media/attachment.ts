@@ -14,6 +14,7 @@ export interface AttachmentCandidate {
   sourceMessageId: string;
   sourceFileKey: string;
   originalName?: string;
+  failureReason?: string;
 }
 
 export interface NormalizedAttachment extends AttachmentCandidate {
@@ -60,6 +61,7 @@ export function normalizeAttachments(
   const policy = { ...DEFAULT_POLICY, ...options };
   let acceptedCount = 0;
   let acceptedBytes = 0;
+  const acceptedPaths = new Set<string>();
 
   return candidates.map((candidate) => {
     const base = {
@@ -70,6 +72,8 @@ export function normalizeAttachments(
     const early = earlyDecision(candidate);
     if (early) return { ...base, ...early };
 
+    // LOCAL PATCH: content-addressed duplicates consume the budget only once.
+    if (acceptedPaths.has(candidate.absPath)) return { ...base, decision: 'accepted' as const };
     if (acceptedCount >= policy.maxCount) {
       return reject(base, 'too-many-attachments');
     }
@@ -83,6 +87,7 @@ export function normalizeAttachments(
       return reject(base, 'run-too-large');
     }
 
+    acceptedPaths.add(candidate.absPath);
     acceptedCount++;
     acceptedBytes += candidate.size;
     return { ...base, decision: 'accepted' as const };
@@ -113,6 +118,7 @@ export function toPromptAttachment(attachment: NormalizedAttachment): BridgeProm
     hash: attachment.hash,
     size: attachment.size,
     mime: attachment.mime,
+    originalName: attachment.originalName,
     sourceMessageId: attachment.sourceMessageId,
     requiredness: attachment.requiredness,
     decision: attachment.decision,
@@ -123,6 +129,7 @@ export function toPromptAttachment(attachment: NormalizedAttachment): BridgeProm
 function earlyDecision(
   candidate: AttachmentCandidate,
 ): Pick<NormalizedAttachment, 'decision' | 'rejectionReason'> | undefined {
+  if (candidate.failureReason) return { decision: 'rejected', rejectionReason: candidate.failureReason };
   if (candidate.kind === 'sticker') {
     return { decision: 'skipped', rejectionReason: 'sticker' };
   }

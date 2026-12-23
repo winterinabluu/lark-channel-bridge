@@ -34,6 +34,9 @@ export interface AppCredentials {
  * richer Go types.
  */
 export interface ProviderConfig {
+  /** Projection-only lark-cli file-provider options; bridge file refs remain directory based. */
+  mode?: 'singleValue';
+  allowInsecurePath?: boolean;
   source: 'env' | 'file' | 'exec';
   /** env: allowlist of env var names that ref.id is allowed to be in. */
   allowlist?: string[];
@@ -89,7 +92,24 @@ export interface AppAccess {
   chatRequireMention?: Record<string, boolean>;
 }
 
+export type ModelReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+export interface ChatModelOptions {
+  /** Static debug prevents unapproved heavy UE operations; it is not an OS isolation boundary. */
+  executionPolicy?: 'standard' | 'static-debug';
+  staticDebugRoots?: string[];
+  reasoningEffort?: ModelReasoningEffort;
+  contextWindow?: number;
+}
 export interface AppPreferences {
+  /** Codex effort for the profile model; unrelated chat model overrides retain their own defaults. */
+  defaultReasoningEffort?: ModelReasoningEffort;
+  /** Per-chat inference settings; omitted fields follow the Codex provider configuration. */
+  chatModelOptions?: Record<string, ChatModelOptions>;
+  /** LOCAL PATCH: model override keyed by trusted platform chat ID. */
+  chatModels?: Record<string,string>;
+  durableQueue?: boolean;
+  inputReceipt?: boolean;
+
   /** Reply rendering mode for IM (group/p2p) messages. Default 'card'. */
   messageReply?: MessageReplyMode;
   /**

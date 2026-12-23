@@ -1,3 +1,5 @@
+import { isAbsolute } from 'node:path';
+import { assertValidModelId } from '../agent/models';
 import type {
   AppCredentials,
   AppPreferences,
@@ -39,6 +41,8 @@ export interface SandboxConfig {
 }
 
 export interface CodexConfig {
+  staticCodexHome?: string;
+  modelProvider?: string;
   binaryPath: string;
   realpath?: string;
   version?: string;
@@ -316,6 +320,8 @@ function normalizeAccounts(input: unknown): ProfileConfig['accounts'] {
   };
 }
 
+const validModelEfforts = new Set<string>(['none','minimal','low','medium','high','xhigh','max','ultra']);
+
 function normalizePreferences(
   preferences: AppPreferences | undefined,
 ): ProfileConfig['preferences'] {
@@ -325,6 +331,31 @@ function normalizePreferences(
     messageReply,
     ...rest
   } = preferences ?? {};
+  if (rest.defaultReasoningEffort !== undefined && !validModelEfforts.has(rest.defaultReasoningEffort)) throw new Error('Invalid default reasoning effort');
+  if(rest.model!==undefined)assertValidModelId(rest.model);
+  if(rest.chatModels!==undefined) {
+    if(!rest.chatModels||typeof rest.chatModels!=='object'||Array.isArray(rest.chatModels))throw new Error('chatModels must be an object');
+    for(const [chatId,model] of Object.entries(rest.chatModels)) {
+      if(!/^oc_[a-zA-Z0-9_-]+$/.test(chatId))throw new Error('chatModels key must be a platform oc_ chat ID');
+      assertValidModelId(model);
+    }
+  }
+  if (rest.chatModelOptions !== undefined) {
+    if (!rest.chatModelOptions || typeof rest.chatModelOptions !== 'object' || Array.isArray(rest.chatModelOptions)) throw new Error('chatModelOptions must be an object');
+    for (const [chatId, options] of Object.entries(rest.chatModelOptions)) {
+      if (!/^oc_[a-zA-Z0-9_-]+$/.test(chatId)) throw new Error('chatModelOptions key must be a platform oc_ chat ID');
+      if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error('chatModelOptions entry must be an object');
+      if (options.executionPolicy !== undefined && !['standard','static-debug'].includes(options.executionPolicy)) throw new Error('Invalid per-chat execution policy');
+      if (options.staticDebugRoots !== undefined) {
+        if (!Array.isArray(options.staticDebugRoots) || options.staticDebugRoots.length > 16) throw new Error('Invalid static debug roots');
+        for (const root of options.staticDebugRoots) {
+          if (typeof root !== 'string' || !root.trim() || root.length > 4096 || !isAbsolute(root)) throw new Error('Static debug roots must be absolute paths');
+        }
+      }
+      if (options.reasoningEffort !== undefined && !validModelEfforts.has(options.reasoningEffort)) throw new Error('Invalid per-chat reasoning effort');
+      if (options.contextWindow !== undefined && (!Number.isSafeInteger(options.contextWindow) || options.contextWindow <= 0)) throw new Error('Invalid per-chat context window');
+    }
+  }
   if (messageReply !== undefined && isMessageReply(messageReply)) {
     return {
       ...rest,
@@ -376,8 +407,11 @@ function normalizeWorkspaces(input: {
 }
 
 function normalizeCodex(input: CodexConfig & { flags?: unknown }): CodexConfig {
+  if(input.modelProvider!==undefined)assertValidModelId(input.modelProvider);
   const codex: CodexConfig = {
     binaryPath: input.binaryPath,
+    ...(input.staticCodexHome ? {staticCodexHome: input.staticCodexHome} : {}),
+    ...(input.modelProvider ? { modelProvider: input.modelProvider } : {}),
     ...(typeof input.realpath === 'string' ? { realpath: input.realpath } : {}),
     ...(typeof input.version === 'string' ? { version: input.version } : {}),
     ...(typeof input.sha256 === 'string' ? { sha256: input.sha256 } : {}),

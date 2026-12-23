@@ -6,7 +6,8 @@ import type {
 import { createLarkChannel } from '@larksuite/channel';
 import { dirname, join } from 'node:path';
 import { claudeCapability, codexCapability } from '../agent/capability';
-import { modelLabel, normalizeModelSelection, resolveModelArg } from '../agent/models';
+import { modelLabel } from '../agent/models';
+import { resolveModelRoute } from '../agent/model-routing';
 import {
   buildAgentPrompt,
   type BridgePromptInteractiveCard,
@@ -15,6 +16,7 @@ import {
   type BridgePromptTopicMessage,
 } from '../agent/prompt';
 import type { AgentAdapter, AgentEvent } from '../agent/types';
+import { installCardApiErrorGuard } from '../card/api-guard';
 import { handleCardAction } from '../card/dispatcher';
 import { CallbackAuth } from '../card/callback-auth';
 import { CallbackNonceStore } from '../card/callback-store';
@@ -40,7 +42,7 @@ import {
 } from '../config/schema';
 import { resolveAppSecret } from '../config/secret-resolver';
 import { log, reportMetric, withTrace } from '../core/logger';
-import { MediaCache, type LocalAttachment } from '../media/cache';
+import { MediaCache, gcMediaCache, type LocalAttachment } from '../media/cache';
 import {
   toPolicyAttachment,
   toPromptAttachment,
@@ -61,7 +63,7 @@ import { handleCommentMention } from './comments';
 import { recordRunSessionEvent, startRunFlow } from './run-flow';
 import { commandSessionCatalogIdentity } from './session-catalog-identity';
 import { startKeepalive } from './keepalive';
-import { PendingQueue } from './pending-queue';
+import { PendingQueue, sharedPendingQueue } from './pending-queue';
 import { ProcessPool } from './process-pool';
 import { fetchQuotedContext, fetchTopicContext, type QuotedContext } from './quote';
 import { lookupMessageThreadId } from './thread-id';
@@ -80,6 +82,9 @@ const STREAM_TERMINAL_GRACE_MS = 3000;
 const REACTION_CLEANUP_GRACE_MS = 1000;
 
 const BRIDGE_AGENT_INSTRUCTIONS = [
+  '当用户要求 debug 分析时，区分实际读到的日志/截图、缺失材料、事实证据、根因候选与验证动作；不能声称读过失败或未接收的附件。',
+  '为验证问题修改工程后，列出修改文件、实际执行的验证与结果；未执行的测试明确标注，取消不等于文件回滚。P4 文件先检查 freshness，再 sync/edit 并重新读取。',
+
   '你在 bridge 进程中运行，普通 lark-cli 会继承 LARK_CHANNEL=1 并进入 bridge-bound 模式。',
   '不要 unset LARK_CHANNEL / LARK_CHANNEL_HOME / LARK_CHANNEL_PROFILE / LARKSUITE_CLI_CONFIG_DIR，也不要用 env -u LARK_CHANNEL 绕回本机普通配置。',
   'Codex bridge 默认使用 danger-full-access 对齐 Claude bridge 的 bypassPermissions 行为，因此 lark-cli 应能像用户本机终端一样访问 keychain。',
@@ -270,6 +275,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   };
 
   const channel = createLarkChannel(opts);
+  installCardApiErrorGuard(channel);
   const media = new MediaCache(channel, deps.appPaths?.mediaDir);
 
   // Pending → run handoff: while a run is active on a chat, block its pending
@@ -277,7 +283,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   // unblock arms a fresh quiet-window timer. Net effect: at most one run per
   // chat in flight, and everything sent during a run merges into the next
   // batch (only flushed once 600ms of silence has passed *after* the run).
-  const pending = new PendingQueue(DEBOUNCE_MS, (scope, batch) => {
+  const flushPendingBatch = (scope: string, batch: NormalizedMessage[]) => {
     const firstMsg = batch[0];
     if (!firstMsg) return;
     pending.block(scope);
@@ -323,11 +329,17 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       } catch (err) {
         log.fail('flush', err);
       } finally {
+        pending.complete(scope);
         pending.unblock(scope);
         log.info('flush', 'end');
       }
     });
-  });
+  };
+  const journalFile = controls.profileConfig.preferences.durableQueue && deps.appPaths
+    ? join(dirname(deps.appPaths.mediaDir), 'pending-queue.json') : undefined;
+  const pending = journalFile ? sharedPendingQueue(journalFile, DEBOUNCE_MS, flushPendingBatch)
+    : new PendingQueue(DEBOUNCE_MS, flushPendingBatch);
+  const pendingOwner = Symbol('channel-queue-owner');
 
   // Counter for stdout reconnect escalation; reset on `reconnected`.
   let consecutiveReconnects = 0;
@@ -506,6 +518,23 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     forceReconnect: () => controls.restart(),
   });
 
+  const mediaGcTimer = setInterval(() => {
+    void gcMediaCache(controls.profileConfig.attachments.cacheTtlMs, deps.appPaths?.mediaDir)
+      .catch(err => log.fail('media',err,{stage:'periodic-gc'}));
+  }, 15 * 60 * 1000);
+  mediaGcTimer.unref?.();
+
+  // LOCAL PATCH: replay only unstarted evidence, never a claimed file-changing task.
+  for (const job of pending.recovered()) {
+    const message = job.messages[0];
+    if (!message) continue;
+    try {
+      await channel.send(message.chatId, {text:job.reason==='expired'?'排队材料已超过 24 小时，未自动执行。请确认后重新发送，避免用过期材料分析。':'上次任务在断线或重启时中断，可能已修改文件；没有自动重跑。请先检查验证结果，再发送继续分析的指令。'});
+      pending.ackRecovered(job.scope);
+    } catch (err) { log.fail('queue',err,{scope:job.scope,stage:'recovery-notice'}); }
+  }
+  pending.activate(pendingOwner, flushPendingBatch);
+
   return {
     channel,
     disconnect: async () => {
@@ -513,12 +542,13 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       ownerRefresh.stop();
       knownChatsRefresh.stop();
       keepalive.stop();
+      clearInterval(mediaGcTimer);
       // Stop meeting timers but stay in the meetings: /reconnect tears the
       // channel down and rebuilds it, and auto-leaving every meeting on a
       // reconnect would be surprising.
       meetingManager?.dispose();
       controls.meeting = undefined;
-      pending.cancelAll();
+      pending.releaseOwner(pendingOwner);
       const [disconnectResult, stopAllResult, ...flushResults] = await Promise.allSettled([
         channel.disconnect(),
         activeRuns.stopAll(),
@@ -783,8 +813,17 @@ async function intakeMessage(deps: IntakeDeps): Promise<void> {
     return;
   }
 
-  const size = pending.push(scope, emsg);
+  let size: number;
+  try { size = pending.push(scope, emsg); }
+  catch (err) {
+    log.fail('queue',err,{scope,stage:'enqueue'});
+    await channel.send(msg.chatId,{text:'本条消息未能保存到队列（队列达到上限或本机存储异常）。请稍后重发，避免以为材料已经接收。'});
+    return;
+  }
   log.info('intake', 'queued', { scope, queueSize: size, debounceMs: DEBOUNCE_MS });
+  if (pending.isBlocked(scope)) {
+    void Promise.resolve().then(() => channel.addReaction(emsg.messageId, 'OnIt')).catch(err => log.warn('intake','queued-ack-failed',{err:String(err)}));
+  }
 }
 
 interface RunBatchDeps {
@@ -805,6 +844,13 @@ interface RunBatchDeps {
 }
 
 async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
+  const items = deps.batch.flatMap(m => m.resources.map(resource => ({messageId:m.messageId,resource})));
+  const attachments = await deps.media.resolve(items, deps.controls.profileConfig.attachments);
+  try { await runAgentBatchWithAttachments(deps, attachments); }
+  finally { attachments.release?.(); }
+}
+
+async function runAgentBatchWithAttachments(deps: RunBatchDeps, attachments: LocalAttachment[]): Promise<void> {
   const {
     channel,
     executor,
@@ -829,10 +875,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   const chatId = firstMsg.chatId;
   const threadId = firstMsg.threadId;
 
-  const resourceItems = batch.flatMap((m) =>
-    m.resources.map((r) => ({ messageId: m.messageId, resource: r })),
-  );
-  const attachments = await media.resolve(resourceItems, controls.profileConfig.attachments);
+
   if (attachments.length > 0) {
     log.info('media', 'resolved', { count: attachments.length });
     for (const attachment of attachments) {
@@ -901,9 +944,11 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   // changed. `requestedModel` (the `--model` value, or undefined for default)
   // is reused below to log requested-vs-actual against the init event.
   const agentKind = controls.profileConfig.agentKind;
-  const modelPref = controls.profileConfig.preferences.model;
-  const modelSelection = normalizeModelSelection(agentKind, modelPref);
-  const requestedModel = resolveModelArg(agentKind, modelPref);
+  const modelRoute = resolveModelRoute(controls.profileConfig, chatId);
+  const modelPref = modelRoute.selection;
+  log.info('model','route',{requestedModel:modelRoute.model??'default',route:modelRoute.source,provider:modelRoute.provider,reasoningEffort:modelRoute.reasoningEffort,contextWindow:modelRoute.contextWindow,executionPolicy:modelRoute.executionPolicy});
+  const modelSelection = modelRoute.selection;
+  const requestedModel = modelRoute.model;
   const prevModel = lastRunModelByScope.get(scope);
   const modelSwitched = prevModel !== undefined && prevModel !== modelSelection;
   lastRunModelByScope.set(scope, modelSelection);
@@ -949,6 +994,15 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     firstMsg.chatType === 'p2p'
       ? canUseDm(controls.profileConfig, controls, firstMsg.senderId)
       : canUseGroup(controls.profileConfig, controls, firstMsg.chatId, firstMsg.senderId);
+
+  if (controls.profileConfig.preferences.inputReceipt) {
+    const accepted = attachments.filter(x => x.decision === 'accepted');
+    const missing = attachments.filter(x => x.decision !== 'accepted');
+    const receipt = (modelRoute.executionPolicy === 'static-debug' ? '静态 DEBUG：不自动启动引擎或加载资源。\n' : '') + '已收到。请求模型：' + modelRoute.selection + (modelRoute.reasoningEffort ? ' · 思考 ' + modelRoute.reasoningEffort : '') + (modelRoute.contextWindow ? ' · 上下文 ' + Math.round(modelRoute.contextWindow / 1024) + 'K' : '') + '\n材料：图片 ' + accepted.filter(x=>x.kind==='image').length + '，文件 ' + accepted.filter(x=>x.kind==='file').length
+      + (missing.length ? '\n未读材料：' + missing.map(x=>(x.originalName??x.kind)+'（'+(x.rejectionReason??'未接收')+'）').join('、') : '')
+      + (missing.length ? '\n本次分析将明确区分已读证据与缺失材料。' : '');
+    await channel.send(chatId,{text:receipt},sendOpts).catch(err=>log.warn('outbound','input-receipt-failed',{err:String(err)}));
+  }
   const scopeContext: ScopeContext = {
     source: 'im',
     chatId,

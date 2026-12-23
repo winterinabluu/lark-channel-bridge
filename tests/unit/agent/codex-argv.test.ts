@@ -136,4 +136,27 @@ describe('Codex argv contract', () => {
     ).toContain('--ignore-user-config');
   });
 
+  it('forwards max reasoning and a full 1024K model context for fresh and resumed runs',()=>{
+    for(const threadId of [undefined,'existing-thread']) {
+      const args=buildCodexArgs({cwd:'/repo',sandbox:'workspace-write',model:'deepseek-v4.1-flash',reasoningEffort:'max',contextWindow:1048576,threadId});
+      expect(args).toContain('model_reasoning_effort="max"');expect(args).toContain('model_context_window=1048576');
+      if(threadId){expect(args.indexOf('model_reasoning_effort="max"')).toBeLessThan(args.indexOf('resume'));}
+    }
+    const defaults=buildCodexArgs({cwd:'/repo',sandbox:'workspace-write'});expect(defaults.some(arg=>arg.startsWith('model_reasoning_effort='))).toBe(false);
+  });
+
+  it('forces static debug runs to read-only even when full access is requested',()=>{
+    const args=buildCodexArgs({cwd:'/repo',sandbox:'danger-full-access',executionPolicy:'static-debug',staticToolCommand:'node',staticToolScript:'static-tools.mjs',staticToolRoots:['/repo'],staticToolRg:'/rg'});
+    const sandboxIndex=args.indexOf('--sandbox');
+    expect(args[sandboxIndex+1]).toBe('read-only');
+    expect(args).not.toContain('danger-full-access');
+    expect(args).not.toContain('--trust');
+  });
+
+  it('removes arbitrary execution and adds bounded evidence tools only for static debug runs',()=>{
+    const args=buildCodexArgs({cwd:'/repo',sandbox:'workspace-write',executionPolicy:'static-debug',staticToolCommand:'node',staticToolScript:'static-tools.mjs',staticToolRoots:['/repo'],staticToolRg:'/rg'});
+    expect(args).toContain('features.shell_tool=false');expect(args).toContain('features.plugins=false');expect(args.some(a=>a.startsWith('mcp_servers={ static_debug_files = '))).toBe(true);expect(args).not.toContain('--dangerously-bypass-hook-trust');
+    const standard=buildCodexArgs({cwd:'/repo',sandbox:'workspace-write'});expect(standard).not.toContain('--dangerously-bypass-hook-trust');
+  });
+
 });

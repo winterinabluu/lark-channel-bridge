@@ -38,14 +38,21 @@ const CLAUDE_MODELS: ModelOption[] = [
 /** Codex CLI models. Forwarded to `codex exec --model`. */
 const CODEX_MODELS: ModelOption[] = [
   { value: DEFAULT_MODEL, label: '跟随默认（不指定）' },
+  { value: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' },
+  { value: 'deepseek-v4.1-flash', label: 'DeepSeek-V4.1-Flash' },
   { value: 'gpt-5-codex', label: 'GPT-5 Codex' },
   { value: 'gpt-5', label: 'GPT-5' },
   { value: 'o3', label: 'o3' },
 ];
 
 /** The model picker options for a profile's agent kind. */
-export function supportedModels(agentKind: AgentKind): ModelOption[] {
-  return agentKind === 'codex' ? CODEX_MODELS : CLAUDE_MODELS;
+export function supportedModels(agentKind: AgentKind, current?: string): ModelOption[] {
+  const options = agentKind === 'codex' ? CODEX_MODELS : CLAUDE_MODELS;
+  if (agentKind === 'codex' && current && !isDefaultModel(current) && !options.some(m=>m.value===current)) {
+    assertValidModelId(current);
+    return [...options, {value:current,label:current}];
+  }
+  return options;
 }
 
 /** True when the selection means "use the agent default" (no `--model`). */
@@ -65,6 +72,7 @@ export function normalizeModelSelection(
   value: string | undefined,
 ): string {
   if (isDefaultModel(value)) return DEFAULT_MODEL;
+  if (agentKind === 'codex') { assertValidModelId(value); return value; }
   return supportedModels(agentKind).some((m) => m.value === value)
     ? (value as string)
     : DEFAULT_MODEL;
@@ -86,4 +94,9 @@ export function resolveModelArg(
 export function modelLabel(agentKind: AgentKind, value: string | undefined): string {
   const normalized = normalizeModelSelection(agentKind, value);
   return supportedModels(agentKind).find((m) => m.value === normalized)?.label ?? normalized;
+}
+
+/** IDs are forwarded as argv, never a shell command; malformed values fail closed. */
+export function assertValidModelId(value:unknown):asserts value is string {
+  if(typeof value!=='string'||! /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/.test(value))throw new Error('Invalid model ID: expected a non-empty provider model identifier');
 }

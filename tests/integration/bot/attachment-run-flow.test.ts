@@ -61,6 +61,26 @@ describe('attachment run flow', () => {
       images: ['/media/image.png'],
     });
   });
+  it('forwards the chat override into the real executor and separates model session fingerprints', async () => {
+    const h = await createHarness();
+    h.profileConfig.preferences.model = 'gpt-6.1-sol';
+    h.profileConfig.preferences.chatModels = {oc_debug:'deepseek-v4.1-flash'};
+    h.profileConfig.preferences.chatModelOptions = {oc_debug:{reasoningEffort:'max',contextWindow:1048576}};
+    const run = (chatId:string) => startRunFlow({scopeId:chatId,scope:{source:'im',chatId,actorId:'ou_user'},prompt:'inspect evidence',attachments:[],access:{ok:true,reason:'allowed-user'},capability:codexCapability(h.profileConfig),profileConfig:h.profileConfig,sessions:h.sessions,workspaces:h.workspaces,executor:h.executor,now:1000});
+    const gpt = await run('oc_normal');
+    expect(gpt.ok).toBe(true); expect(h.agent.runOptions[0]?.model).toBe('gpt-6.1-sol');
+    if(gpt.ok)for await(const _event of gpt.execution.subscribe()) { /* drain the fake CLI */ }
+    const deepseek = await run('oc_debug');
+    expect(deepseek.ok).toBe(true); expect(h.agent.runOptions[1]?.model).toBe('deepseek-v4.1-flash');
+    expect(h.agent.runOptions[1]).toMatchObject({reasoningEffort:'max',contextWindow:1048576});
+    expect(h.agent.runOptions[0]?.reasoningEffort).toBeUndefined();
+    if(deepseek.ok&&gpt.ok){expect(deepseek.policy.policyFingerprint).not.toBe(gpt.policy.policyFingerprint);for await(const _event of deepseek.execution.subscribe()) { /* drain the fake CLI */ }}
+    h.profileConfig.preferences.chatModels.oc_debug = 'gpt-6.1-sol';
+    const switched = await run('oc_debug');
+    if(switched.ok&&deepseek.ok){expect(switched.policy.policyFingerprint).not.toBe(deepseek.policy.policyFingerprint);for await(const _event of switched.execution.subscribe()) { /* drain */ }}
+
+  });
+
 });
 
 async function createHarness(): Promise<{

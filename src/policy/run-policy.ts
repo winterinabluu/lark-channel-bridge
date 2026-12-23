@@ -1,3 +1,4 @@
+import { resolveModelRoute } from '../agent/model-routing';
 import type { AgentCapability } from '../agent/capability';
 import {
   accessToClaudePermissionMode,
@@ -104,11 +105,15 @@ export function evaluateRunPolicy(input: RunPolicyInput): RunPolicyResult {
     return reject('required-attachment-rejected', '必需附件未通过校验，已拒绝运行。');
   }
 
-  const accessMode = clampAccess(
-    input.profileConfig.permissions.defaultAccess,
-    input.profileConfig.permissions.maxAccess,
-    input.capability.permissions.maxAccess,
-  );
+  const route = resolveModelRoute(input.profileConfig, input.scope.chatId);
+  const accessMode =
+    route.executionPolicy === 'static-debug'
+      ? 'read-only'
+      : clampAccess(
+          input.profileConfig.permissions.defaultAccess,
+          input.profileConfig.permissions.maxAccess,
+          input.capability.permissions.maxAccess,
+        );
   const sandbox = accessToCodexSandbox(accessMode);
   const permissionMode = accessToClaudePermissionMode(
     accessMode,
@@ -139,6 +144,16 @@ export function evaluateRunPolicy(input: RunPolicyInput): RunPolicyResult {
     attachments: input.attachments,
     expiresAt: input.now + (input.ttlMs ?? DEFAULT_TTL_MS),
     policyFingerprint: policyFingerprint({
+      ...(input.profileConfig.agentKind === 'codex'
+        ? {
+            modelSelection: route.model,
+            modelProvider: route.provider,
+            modelReasoningEffort: route.reasoningEffort,
+            modelContextWindow: route.contextWindow,
+            executionPolicy: route.executionPolicy,
+            staticDebugRoots: route.staticDebugRoots,
+          }
+        : {}),
       cwdRealpath: input.cwdRealpath,
       sandbox,
       accessPolicyDigest: accessDigest,

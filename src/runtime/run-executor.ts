@@ -1,3 +1,4 @@
+import type { ChatModelOptions } from '../config/schema';
 import { randomUUID } from 'node:crypto';
 import type { AgentAdapter, AgentEvent, AgentRun } from '../agent/types';
 import { ActiveRuns, type RunHandle } from '../bot/active-runs';
@@ -15,7 +16,7 @@ export interface RunExecutorDeps {
   postDoneExitGraceMs?: number;
 }
 
-export interface SubmitRunInput {
+export interface SubmitRunInput extends ChatModelOptions {
   scopeId: string;
   policy: RunPolicyAllow;
   sessionId?: string;
@@ -100,6 +101,10 @@ export class RunExecutor {
       sessionId: input.sessionId,
       threadId: input.threadId,
       model: input.model,
+      reasoningEffort: input.reasoningEffort,
+      contextWindow: input.contextWindow,
+      executionPolicy: input.executionPolicy,
+      staticDebugRoots: input.staticDebugRoots,
       images: input.images,
       sandbox: input.policy.sandbox,
       permissionMode: input.policy.permissionMode,
