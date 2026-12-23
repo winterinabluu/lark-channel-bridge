@@ -155,7 +155,7 @@ Profile fields below are fragments, not complete configuration files:
   Use `workspace` or `read-only` where appropriate. legacy `sandbox` settings are migrated to canonical permissions. `workspaces.default` selects a working directory; it is not a filesystem sandbox.
 
 - Static debugging always forces `read-only`, even when the profile allows writes. Its file tools declare read-only MCP annotations and enforce path, size, line-count, output, and timeout limits. This is capability reduction, not an OS security boundary against a malicious same-user process.
-- **Meeting authorization has not yet been integrated from `main` into this branch. Keep the meeting agent disabled for untrusted participants until that fix is merged.**
+- In-meeting questions use the same access list as DMs. Only the app owner, admins, and users allowed to DM the bot may trigger runs; unidentified senders are rejected. Meeting-related runs are always read-only, and only the app owner and admins can stop them with `@bot stop` or the `/meeting` host commands.
 - Attachment size policy is still enforced after download, so it is not a hard network or disk-write cap.
 - Durable queues can persist message content locally. Do not send credentials in chat. Local runtime directories are ignored by Git; telemetry is disabled by default.
 
